@@ -1,0 +1,50 @@
+# The reproducible pipeline. `dvc repro` rebuilds only what changed:
+# editing a knowledge-base article re-indexes but does not retrain; changing a
+# model hyper-parameter retrains but does not re-index.
+#
+# Every stage is deterministic (fixed seeds throughout), so a rerun on another
+# machine produces byte-identical artefacts.
+
+stages:
+  index:
+    cmd: python -m nrcopilot.rag.index build
+    deps:
+      - knowledge_base
+      - src/nrcopilot/rag
+      - src/nrcopilot/cem/releases.py
+    params:
+      - configs/config.yaml:
+          - rag
+    outs:
+      - data/artifacts/index
+
+  train:
+    cmd: python -m nrcopilot.ml.train
+    deps:
+      - src/nrcopilot/ml
+      - src/nrcopilot/features
+      - src/nrcopilot/synth
+      - src/nrcopilot/ingestion
+    params:
+      - configs/config.yaml:
+          - ml
+          - synth
+    outs:
+      - data/artifacts/models
+      - data/artifacts/test_split.json
+    metrics:
+      - data/artifacts/metrics.json:
+          cache: false
+
+  evaluate:
+    cmd: python -m nrcopilot.ml.evaluate
+    deps:
+      - src/nrcopilot/ml/evaluate.py
+      - data/artifacts/models
+    metrics:
+      - data/artifacts/robustness.json:
+          cache: false
+
+metrics:
+  - data/artifacts/metrics.json
+  - data/artifacts/robustness.json

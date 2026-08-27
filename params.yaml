@@ -1,0 +1,3 @@
+# DVC reads tuning parameters from configs/config.yaml; this file exists so
+# `dvc params diff` has a stable entry point and points at the real one.
+config: configs/config.yaml

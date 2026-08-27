@@ -1,0 +1,62 @@
+# The full local stack: the copilot plus an MLflow tracking server.
+#
+#   docker compose -f docker/docker-compose.yml up --build
+#
+# MLflow is optional at runtime — the training run falls back to a local JSON
+# run log when it cannot reach a tracking server — so the copilot starts
+# whether or not the mlflow service is healthy.
+
+name: nr-copilot
+
+services:
+  copilot:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: nr-copilot:latest
+    container_name: nr-copilot
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      NRC__ENV: docker
+      NRC__LOGGING__JSON: "true"
+      NRC__DEFAULT_RELEASE: "${NRC_RELEASE:-Rel-18}"
+      # Uncomment to require a shared secret on every route:
+      # NRC__SERVER__API_KEY: "${NRC_API_KEY}"
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      # Hosted providers are opt-in; without a key the deterministic narrator
+      # is used and the diagnosis is unchanged.
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      NRC__LLM__PROVIDER: "${NRC_LLM_PROVIDER:-deterministic}"
+    volumes:
+      # Uploaded logs and artefacts survive a container restart.
+      - copilot-data:/app/data
+    depends_on:
+      - mlflow
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=4).status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.13.0
+    container_name: nr-copilot-mlflow
+    ports:
+      - "${MLFLOW_PORT:-5000}:5000"
+    command: >
+      mlflow server
+      --host 0.0.0.0 --port 5000
+      --backend-store-uri sqlite:////mlflow/mlflow.db
+      --default-artifact-root /mlflow/artifacts
+    volumes:
+      - mlflow-data:/mlflow
+    restart: unless-stopped
+
+volumes:
+  copilot-data:
+  mlflow-data:

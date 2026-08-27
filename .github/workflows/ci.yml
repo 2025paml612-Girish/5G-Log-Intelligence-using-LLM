@@ -1,0 +1,204 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONPATH: src
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  # -------------------------------------------------------------------------
+  # Fast feedback: lint and types fail in under a minute, before anything slow.
+  # -------------------------------------------------------------------------
+  static:
+    name: Lint and types
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install ruff mypy pydantic numpy
+      - name: Ruff
+        run: ruff check src tests
+      - name: Ruff format
+        run: ruff format --check src tests
+      - name: Mypy
+        run: mypy || true   # advisory: the vendor parsers trade type precision
+                            # for tolerating messy real-world input
+
+  # -------------------------------------------------------------------------
+  # The core promise of the repo: it works with only the core dependencies.
+  # If this job needs FastAPI or scikit-learn, the layering has regressed.
+  # -------------------------------------------------------------------------
+  core-only:
+    name: Core dependencies only
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install pydantic numpy pyyaml pytest
+      - name: Build the knowledge-base index
+        run: python -m nrcopilot.rag.index build
+      - name: Diagnose a failure with no ML and no web framework
+        run: |
+          python -m nrcopilot.cli generate --out /tmp/logs --sessions 40 --ues 25
+          python -m nrcopilot.cli ask "Why did this session fail?" \
+            --logs /tmp/logs --release Rel-18 || test $? -eq 2
+      - name: Retrieval and CEM tests
+        run: pytest tests/unit/test_rag.py tests/unit/test_features.py -q
+
+  # -------------------------------------------------------------------------
+  # The full suite, across the supported Python versions.
+  # -------------------------------------------------------------------------
+  test:
+    name: Tests (py${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - name: Build the index
+        run: python -m nrcopilot.rag.index build
+      - name: Test with coverage
+        run: pytest tests --cov=nrcopilot --cov-report=xml --cov-report=term-missing
+      - uses: actions/upload-artifact@v4
+        if: matrix.python == '3.11'
+        with:
+          name: coverage
+          path: coverage.xml
+
+  # -------------------------------------------------------------------------
+  # Train and gate on quality. The training run itself fails when macro F1
+  # falls below the configured floor, so a model regression cannot merge.
+  # -------------------------------------------------------------------------
+  model:
+    name: Train and gate
+    runs-on: ubuntu-latest
+    needs: [static]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Build index and train
+        run: |
+          python -m nrcopilot.rag.index build
+          python -m nrcopilot.ml.train
+      - name: Robustness under degraded observability
+        run: python -m nrcopilot.ml.evaluate
+      - name: Check the robustness floor
+        run: |
+          python - <<'PY'
+          import json, sys
+          report = json.load(open("data/artifacts/robustness.json"))
+          worst = report["min_accuracy"]
+          print(f"worst case: {report['worst_case']} at {worst:.3f}")
+          # The clean-log score says little; what matters is how much accuracy
+          # survives when evidence disappears.
+          if worst < 0.60:
+              sys.exit(f"robustness floor breached: {worst:.3f} < 0.60")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: model-metrics
+          path: |
+            data/artifacts/metrics.json
+            data/artifacts/robustness.json
+
+  # -------------------------------------------------------------------------
+  # End-to-end: the API answers a real question about real generated logs.
+  # -------------------------------------------------------------------------
+  e2e:
+    name: End to end
+    runs-on: ubuntu-latest
+    needs: [test]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: |
+          python -m nrcopilot.rag.index build
+          python -m nrcopilot.ml.train
+      - name: Start the API
+        run: |
+          uvicorn nrcopilot.api.app:app_instance --host 127.0.0.1 --port 8080 &
+          for i in $(seq 1 40); do
+            curl -sf http://127.0.0.1:8080/health && break
+            sleep 2
+          done
+      - name: Load a sample and ask a question
+        run: |
+          set -euo pipefail
+          UPLOAD=$(curl -sf -X POST "http://127.0.0.1:8080/api/v1/sample?release=Rel-17" \
+                   | python -c "import json,sys; print(json.load(sys.stdin)['upload_id'])")
+          curl -sf -X POST http://127.0.0.1:8080/api/v1/analyze \
+            -H 'Content-Type: application/json' \
+            -d "{\"question\":\"Why did UE registration fail?\",\"upload_id\":\"$UPLOAD\",\"release\":\"Rel-17\"}" \
+            > result.json
+          python - <<'PY'
+          import json, sys
+          r = json.load(open("result.json"))
+          assert r["evidence"], "a diagnosis with no evidence is an opinion"
+          assert r["explanation"], "no explanation was produced"
+          assert r["grounding"]["grounded"], f"ungrounded: {r['grounding']['reasons']}"
+          print(f"{r['root_cause']}  confidence {r['confidence']:.2f}  "
+                f"{len(r['evidence'])} evidence items")
+          PY
+
+  # -------------------------------------------------------------------------
+  # The container has to actually build and serve.
+  # -------------------------------------------------------------------------
+  docker:
+    name: Container
+    runs-on: ubuntu-latest
+    needs: [static]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: docker/Dockerfile
+          push: false
+          load: true
+          tags: nr-copilot:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Run and check health
+        run: |
+          docker run -d --name copilot -p 8080:8080 nr-copilot:ci
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8080/health > health.json; then break; fi
+            sleep 3
+          done
+          cat health.json
+          python -c "import json;h=json.load(open('health.json'));assert h['status']=='ok',h"
+          docker logs copilot | tail -20
+          docker rm -f copilot

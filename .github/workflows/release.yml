@@ -1,0 +1,47 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  package:
+    name: Build and publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build the distribution
+        run: |
+          pip install build
+          python -m build
+
+      - name: Build the architecture PDF
+        run: |
+          pip install -r requirements.txt
+          python scripts/build_docs.py
+
+      - name: Publish the container image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: docker/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:${{ github.ref_name }}
+            ghcr.io/${{ github.repository }}:latest
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*
+            docs/nr-copilot-architecture.pdf
+          generate_release_notes: true
