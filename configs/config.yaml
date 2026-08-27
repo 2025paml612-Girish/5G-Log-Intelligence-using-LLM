@@ -1,0 +1,107 @@
+# ===========================================================================
+# nr-copilot application configuration.
+#
+# Every value can be overridden from the environment with
+# NRC__<SECTION>__<KEY>, e.g.
+#     NRC__LLM__PROVIDER=openai
+#     NRC__SERVER__PORT=9000
+#     NRC__RULES__SINR_LOW_DB=5.0
+# ===========================================================================
+
+project_name: nr-copilot
+env: local
+
+# Release applied when the UI selector is left on "Auto" and the logs carry no
+# release marker of their own.
+default_release: Rel-18
+
+paths:
+  uploads: data/uploads
+  samples: data/samples
+  artifacts: data/artifacts
+  knowledge_base: knowledge_base
+  models: data/artifacts/models
+  index: data/artifacts/index
+  reports: data/artifacts/reports
+
+ingestion:
+  max_upload_mb: 200
+  max_lines_per_file: 2000000
+  session_gap_seconds: 5.0     # gap before a UE's events become a new session
+  strict: false
+  max_bad_line_ratio: 0.25     # vendor logs are messy; this is a gate not a promise
+
+# --------------------------------------------------------------------------
+# Deterministic rule engine thresholds (design brief §7, reasoning layer 2).
+# These are the numbers an operator tunes per estate, so they live in config
+# rather than in code.
+# --------------------------------------------------------------------------
+rules:
+  harq_retx_rate_high: 0.25
+  harq_retx_rate_critical: 0.45
+  rlc_retx_rate_high: 0.10
+  rlc_retx_rate_critical: 0.25
+  rlc_max_retx_threshold: 8      # maxRetxThreshold, TS 38.322 §5.3.2
+  bler_high: 0.10
+  bler_critical: 0.20
+  sinr_low_db: 3.0
+  sinr_critical_db: 0.0
+  rsrp_low_dbm: -110.0
+  rsrp_critical_dbm: -120.0
+  cqi_low: 6
+  cqi_critical: 3
+  mcs_low: 6
+  prb_util_high_pct: 85.0
+  pdcp_reorder_timeout_ms: 100.0  # t-Reordering, TS 38.323 §7.3
+  rach_max_attempts: 6            # preambleTransMax, TS 38.321 §5.1.4
+  t310_ms: 1000.0                 # TS 38.331 §7.1
+  t311_ms: 1000.0
+
+rag:
+  chunk_size: 1100
+  chunk_overlap: 150
+  embedding_dim: 512
+  top_k: 6
+  min_score: 0.03
+  hybrid_alpha: 0.5
+  # A clause from the requested release outranks the same clause from another.
+  release_match_bonus: 0.45
+  release_adjacent_bonus: 0.12
+
+ml:
+  test_size: 0.2
+  n_estimators: 200
+  max_depth: 8
+  contamination: 0.10
+  min_macro_f1: 0.65
+  seed: 42
+
+llm:
+  # deterministic (default, no key) | openai | anthropic | huggingface
+  provider: deterministic
+  model: deterministic-rca-v1
+  temperature: 0.1
+  max_tokens: 1400
+  timeout_seconds: 60
+  openai_model: gpt-4o-mini
+  anthropic_model: claude-sonnet-4-20250514
+  huggingface_model: Qwen/Qwen2.5-1.5B-Instruct
+
+server:
+  host: 0.0.0.0
+  port: 8080
+  cors_origins: ["*"]
+  api_key: null    # set NRC__SERVER__API_KEY to require X-API-Key
+
+synth:
+  n_sessions: 2400
+  n_ues: 300
+  n_cells: 12
+  n_gnbs: 3
+  duration_minutes: 120
+  success_rate: 0.55
+  seed: 42
+
+logging:
+  level: INFO
+  json: false

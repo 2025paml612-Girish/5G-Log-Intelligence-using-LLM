@@ -1,0 +1,23 @@
+# Core analysis path — parsing, rules, correlation, retrieval, deterministic
+# narration. The copilot answers questions with only these installed.
+pydantic>=2.6
+numpy>=1.26
+pyyaml>=6.0
+
+# HTTP transport. Omit to fall back to the dependency-free devserver.
+fastapi>=0.110
+uvicorn[standard]>=0.27
+python-multipart>=0.0.9
+
+# ML layer — anomaly detection and the RCA classifier. Omit and the pipeline
+# answers from rules and cross-layer correlation alone.
+scikit-learn>=1.4
+joblib>=1.3
+pandas>=2.2
+
+# MLOps — experiment tracking and data versioning.
+mlflow>=2.11
+dvc>=3.48
+
+# Documentation build (architecture PDF).
+reportlab>=4.1

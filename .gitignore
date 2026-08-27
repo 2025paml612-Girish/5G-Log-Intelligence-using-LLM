@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+
+# Testing and typing caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Data and artefacts — reproduced by `make pipeline`, tracked by DVC, never git
+data/uploads/
+data/samples/
+data/artifacts/
+!data/.gitkeep
+
+# MLflow
+mlruns/
+mlartifacts/
+
+# Local overrides
+.env
+configs/local.yaml
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
