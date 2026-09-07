@@ -44,8 +44,12 @@ _LAYER_ALIASES: dict[str, Layer] = {
     "OAM": Layer.OAM, "OM": Layer.OAM,
 }
 
-_TRUE = {"true", "1", "yes", "y", "on"}
-_FALSE = {"false", "0", "no", "n", "off"}
+# ``0`` and ``1`` are deliberately absent. In a 5G log they are almost always
+# numbers — ``harq_id=0``, ``nack=1``, ``preamble=0``, ``sn=1`` — and coercing
+# them to booleans silently destroyed every zero-valued counter downstream,
+# where the rules and feature extractor expect a number.
+_TRUE = {"true", "yes", "on", "enabled"}
+_FALSE = {"false", "no", "off", "disabled"}
 
 
 def norm_severity(value: str | None) -> Severity:

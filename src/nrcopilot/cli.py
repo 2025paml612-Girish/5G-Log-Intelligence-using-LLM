@@ -26,7 +26,12 @@ from nrcopilot.common.utils import json_default
 
 log = get_logger(__name__)
 
-_LOG_SUFFIXES = {".log", ".txt", ".csv", ".gz", ".zip", ".pcap"}
+# Kept in step with nrcopilot.ingestion.loader: whatever the loader can unpack
+# or read, `nr-copilot ingest <dir>` should pick up too.
+_LOG_SUFFIXES = {".log", ".txt", ".csv", ".tsv", ".json", ".jsonl", ".ndjson",
+                 ".trace", ".out", ".evt", ".bin", ".dat", ".raw", ".dump",
+                 ".gz", ".bz2", ".xz", ".zip", ".7z", ".tar", ".tgz",
+                 ".tbz2", ".txz"}
 _SIDECARS = {"labels.json", "manifest.json", "events.jsonl", "test_split.json"}
 
 

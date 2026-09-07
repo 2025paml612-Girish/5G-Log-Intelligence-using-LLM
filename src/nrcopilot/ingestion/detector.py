@@ -96,6 +96,17 @@ def detect(paths: list[Path] | Path, hint: Vendor | None = None) -> DetectionRes
     lines: list[str] = []
     for path in paths[:6]:
         lines.extend(sample_lines(path))
+    return detect_from_lines(lines, hint=hint)
+
+
+def detect_from_lines(lines: list[str], hint: Vendor | None = None) -> DetectionResult:
+    """Detect from lines already in hand.
+
+    Text recovered from a binary trace never existed as a readable file, so it
+    cannot be sampled from disk — but it still needs a parser chosen for it.
+    Keeping the decision here means binary and text intake share one detector
+    rather than growing a second, divergent copy.
+    """
     if not lines:
         return DetectionResult(Vendor.UNKNOWN, ALL_PARSERS[-1], 0.0,
                                Release.AUTO, {}, 0)

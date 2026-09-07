@@ -243,22 +243,100 @@ class GenericParser(BaseParser):
                     )
 
         # Loosest form: find a timestamp, a layer token and a msg= field.
-        ts_match = re.search(
-            r"\b(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?|\d{2}:\d{2}:\d{2}\.\d+)", text)
-        layer_match = re.search(r"\b(RRC|SDAP|PDCP|RLC|MAC|PHY|NAS)\b", text)
+        ts_match = _TS_RE.search(text)
+        layer_match = _LAYER_RE.search(text)
+        if not (ts_match and layer_match):
+            return None
+
         params = parse_kv(text)
         message = params.pop("msg", None) or params.pop("event", None)
-        if not (ts_match and layer_match and message):
+        severity = params.pop("level", None) or params.pop("severity", None)
+        ue = params.pop("ue", None) or params.pop("ue_id", None) \
+            or params.pop("rnti", None) or params.pop("ueid", None)
+        cell = params.pop("cell", None) or params.pop("cell_id", None) \
+            or params.pop("cellid", None) or params.pop("pci", None)
+        gnb = params.pop("node", None) or params.pop("gnb", None) \
+            or params.pop("nodeb", None)
+        direction = params.pop("dir", None) or params.pop("direction", None)
+
+        if message is None:
+            # Plain operator logs — syslog-style, journalctl, a vendor's own
+            # console output — carry no `msg=` key at all:
+            #     2026-04-14 10:21:33.124 ERROR RLC UE 4711 MaxRetxThreshold
+            # Requiring `msg=` rejected every one of them, which is most of
+            # what an engineer actually has on disk. So the message is what is
+            # left once the parts already understood are removed.
+            message = _residual_message(text, ts_match, layer_match)
+            severity = severity or _severity_token(text)
+            ue = ue or _loose_id(text, r"(?:ue|rnti|crnti|ue[_-]?id)")
+            cell = cell or _loose_id(text, r"(?:cell|cell[_-]?id|nci|pci)")
+            direction = direction or _direction_token(text)
+
+        if not message:
             return None
+
         return self._build(
-            ts=ts_match.group(1), severity=params.pop("level", None),
+            ts=ts_match.group(1), severity=severity,
             layer=layer_match.group(1),
-            gnb=clean_id(str(params.pop("node", "") or "")),
-            cell=clean_id(str(params.pop("cell", "") or "")),
-            ue=clean_id(str(params.pop("ue", "") or "")),
-            direction=str(params.pop("dir", "") or ""),
+            gnb=clean_id(str(gnb or "")),
+            cell=clean_id(str(cell or ""), "CELL-", "CELL:", "CELL="),
+            ue=clean_id(str(ue or ""), "UE-", "UE:", "UE="),
+            direction=str(direction or ""),
             message=str(message), params=params, raw=line, base_date=base_date,
         )
+
+
+#: Timestamps the loose path recognises: ISO, ISO with a space, bare time of
+#: day, and the ``dd/mm/yyyy`` form Nokia-style tooling emits.
+_TS_RE = re.compile(
+    r"\b(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?"
+    r"|\d{2}/\d{2}/\d{4}\s+\d{2}:\d{2}:\d{2}(?:[.,]\d+)?"
+    r"|\d{2}:\d{2}:\d{2}(?:[.,]\d+)?)")
+
+_LAYER_RE = re.compile(r"\b(RRC|SDAP|PDCP|RLC|MAC|PHY|NAS|OAM)\b", re.IGNORECASE)
+
+_SEVERITY_RE = re.compile(
+    r"\b(TRACE|DEBUG|INFO|NOTICE|WARN|WARNING|ERROR|ERR|CRITICAL|CRIT|FATAL|"
+    r"MAJOR|MINOR)\b", re.IGNORECASE)
+
+_DIRECTION_RE = re.compile(r"\b(DL|UL|DOWNLINK|UPLINK)\b")
+
+#: Bracketing and punctuation that surrounds fields in console logs.
+_TRIM = " \t-|:;,[](){}<>"
+
+
+def _severity_token(text: str) -> str | None:
+    m = _SEVERITY_RE.search(text)
+    return m.group(1) if m else None
+
+
+def _direction_token(text: str) -> str | None:
+    m = _DIRECTION_RE.search(text)
+    return m.group(1) if m else None
+
+
+def _loose_id(text: str, label: str) -> str | None:
+    """Read ``UE 4711``, ``ue=4711``, ``[UE-4711]`` and ``rnti:0x4601``."""
+    m = re.search(rf"\b{label}\b[\s:=#-]*([0-9a-fA-Fx]{{1,12}})\b", text,
+                  re.IGNORECASE)
+    return m.group(1) if m else None
+
+
+def _residual_message(text: str, ts_match: re.Match, layer_match: re.Match) -> str:
+    """What the line says once timestamp, severity, layer and k=v are removed.
+
+    Truncating to a bounded length matters: the message becomes a grouping key
+    for sessions and rules, and an unbounded tail of per-line detail would make
+    every event's message unique and every grouping useless.
+    """
+    residual = text[: ts_match.start()] + " " + text[ts_match.end():]
+    residual = residual.replace(layer_match.group(0), " ", 1)
+    residual = _SEVERITY_RE.sub(" ", residual, count=1)
+    residual = re.sub(r"\b[A-Za-z_][\w.]*\s*[=:]\s*(\"[^\"]*\"|\S+)", " ", residual)
+    residual = re.sub(r"\b(?:ue|rnti|crnti|cell|pci|nci)\b[\s:=#-]*[0-9a-fA-Fx]+", " ",
+                      residual, flags=re.IGNORECASE)
+    residual = re.sub(r"\s+", " ", residual).strip(_TRIM)
+    return residual[:120].strip(_TRIM)
 
 
 #: Detection order matters: the generic parser is deliberately last, because it

@@ -21,3 +21,7 @@ dvc>=3.48
 
 # Documentation build (architecture PDF).
 reportlab>=4.1
+
+# 7-Zip uploads. Optional: .zip/.tar/.gz archives need nothing extra, and
+# without this a .7z upload is rejected with a message saying to install it.
+py7zr>=0.20

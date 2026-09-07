@@ -563,9 +563,10 @@ def render_page(cfg: AppConfig | None = None) -> str:
   <div class="rel-note" id="relNote"></div>
 
   <h2>Logs</h2>
-  <label for="files">gNB / UE logs, KPI exports, or a .zip</label>
+  <label for="files">gNB / UE logs (.log .txt), KPI exports (.csv .json),
+    binary traces (.bin), or an archive (.zip .7z .tar.gz .gz)</label>
   <input type="file" id="files" multiple
-         accept=".log,.txt,.csv,.json,.gz,.zip,.pcap">
+         accept=".log,.txt,.csv,.tsv,.json,.jsonl,.ndjson,.trace,.out,.evt,.bin,.dat,.raw,.dump,.gz,.bz2,.xz,.zip,.7z,.tar,.tgz,.tar.gz,.tar.bz2,.tar.xz">
   <div class="btns">
     <button id="uploadBtn">Upload</button>
     <button id="sampleBtn" class="ghost">Load sample</button>
